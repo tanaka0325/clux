@@ -1,11 +1,11 @@
-# Heimdall — 技術要件
+# Clux — 技術要件
 
 > 北欧神話の門番ヘイムダル。九つの世界を見渡す目を持ち、ビフロストを守る。
 > 複数リポのClaude Codeセッションを見渡し、ワンキーで橋を渡す。
 
-- **プロジェクト名**: Heimdall
-- **コマンド名**: `heimdall`（シェルエイリアス `heim` の設定例をREADMEに記載）
-- **リポジトリ**: `github.com/tanaka0325/heimdall`
+- **プロジェクト名**: Clux
+- **コマンド名**: `clux`（シェルエイリアス `clx` の設定例をREADMEに記載）
+- **リポジトリ**: `github.com/tanaka0325/clux`
 
 ## 背景・課題
 
@@ -99,7 +99,7 @@ VSCodeの `Cmd+Shift+P` / Neovimの Telescope と同じ思想。
 
 ```
 ┌─────────────────────────────────────┐
-│ Heimdall — Sessions (3)             │  ← Claude Codeセッション数
+│ Clux — Sessions (3)                 │  ← Claude Codeセッション数
 ├─────────────────────────────────────┤
 │ ● payment-api    ~/work/payment     │  ← ● Working（選択中）
 │ ◐ listing-svc    ~/work/listing     │  ← ◐ Waiting
@@ -115,15 +115,34 @@ VSCodeの `Cmd+Shift+P` / Neovimの Telescope と同じ思想。
 └─────────────────────────────────────┘
 ```
 
+## tmux構成モデル
+
+cluxは専用のtmuxセッション（以下「cluxセッション」）を1つ持ち、各Claude Codeインスタンスをそのセッション内の**window**として管理する。
+
+```
+tmux server
+└── session "clux"               ← clux専用セッション
+    ├── window 0 "payment-api":  Claude Code   ← 各CCは1 window
+    ├── window 1 "listing-svc":  Claude Code
+    ├── window 2 "infra":        Claude Code
+    └── (popup: clux TUI)        ← cluxはpopupとして起動
+```
+
+- **1 Claude Code = 1 window**: セッション内のwindow単位でCCを管理する
+- **killの安全性**: `kill-window` はwindowだけ消す。cluxセッション自体は生き残るため、clux TUIが巻き添えで死なない
+- **切り替え**: `select-window` でwindow間を移動
+- **cluxセッション名**: デフォルトは `clux`（将来的に設定可能にしてもよい）
+- **起動時の自動作成**: cluxセッションが存在しない場合、clux起動時に自動作成する
+
 ## コア機能
 
 ### P0（MVP）
 
 1. **セッション一覧表示**
-   - tmux上でClaude Codeが動いている全セッションを検出・一覧表示（検出は各セッションの最初のウィンドウの最初のpaneが対象）
-   - セッション名（tmuxセッション名をそのまま使用）、作業ディレクトリ、ステータスアイコンを表示
+   - cluxセッション内の全windowをスキャンし、Claude Codeが動いているwindowを検出・一覧表示（各windowの最初のpaneが対象）
+   - window名（tmux window名をそのまま使用）、作業ディレクトリ、ステータスアイコンを表示
    - 作業ディレクトリはホームディレクトリを `~` で省略して表示。長いパスはターミナル幅に応じて末尾を切り詰め
-   - ディレクトリの制約なし（各セッションが異なるリポでOK）
+   - ディレクトリの制約なし（各windowが異なるリポでOK）
 
 2. **ステータス検出**
    - ● Working: Claude Codeが処理中
@@ -132,7 +151,7 @@ VSCodeの `Cmd+Shift+P` / Neovimの Telescope と同じ思想。
    - ? Unknown: 判定不能
 
 3. **セッション切り替え**
-   - 一覧から選択してEnterでアタッチ（`switch-client` 実行後、heimdallプロセスを終了）
+   - 一覧から選択してEnterでアタッチ（`select-window` 実行後、cluxプロセスを終了）
    - j/k or 矢印キーでナビゲーション
 
 4. **コマンドパレット**
@@ -146,27 +165,28 @@ VSCodeの `Cmd+Shift+P` / Neovimの Telescope と同じ思想。
 
 6. **起動方法**
    - tmux内からの起動が必須（起動直後に `$TMUX` 環境変数をチェックし、未設定なら案内を出して終了）
-   - tmuxポップアップ、tmux内ウィンドウのいずれもOK
-   - tmuxポップアップでの使用例: `bind-key C-c display-popup -E -w80% -h80% "heimdall"`
+   - tmuxポップアップでの起動を推奨
+   - tmuxポップアップでの使用例: `bind-key C-c display-popup -E -w80% -h80% "clux"`
 
 7. **自動リフレッシュ**
    - ポーリングによる自動リフレッシュ（3秒間隔）
    - 手動リフレッシュ `R` も併用可能
 
 8. **セッション0個の場合の対応**
-   - Claude Codeが動いているセッションが0個の場合、空の一覧にヘルプメッセージを表示
-   - 例:「Claude Codeセッションが見つかりません。別ウィンドウでClaude Codeを起動してください」
-   - 自動リフレッシュにより、セッションが追加されたら自動で一覧に反映される
+   - Claude Codeが動いているwindowが0個の場合、空の一覧にヘルプメッセージを表示
+   - 例:「Claude Codeセッションが見つかりません。`n` で新規作成してください」
+   - 自動リフレッシュにより、windowが追加されたら自動で一覧に反映される
 
 ### P1（次フェーズ）
 
 9. **セッション作成**
    - コマンドパレット or `n` で新規セッション作成
-   - ディレクトリ入力 → Claude Codeを自動起動
+   - ディレクトリ入力 → cluxセッション内に新規windowを作成し、Claude Codeを自動起動
+   - windowが作成された後は自動的にそのwindowに切り替える（`select-window` → clux終了）
 
 10. **セッション管理**
-    - `K` or パレットからkill（確認ダイアログ付き）
-    - `r` or パレットからrename
+    - `K` or パレットからkill（確認ダイアログ付き）— `kill-window` で対象windowのみ削除
+    - `r` or パレットからrename — `rename-window` でwindow名を変更
 
 11. **ライブプレビュー**
     - `p` or パレットでトグル
@@ -187,54 +207,60 @@ VSCodeの `Cmd+Shift+P` / Neovimの Telescope と同じ思想。
 15. **カスタムコマンド登録**
     - ユーザー定義コマンドをパレットに追加可能
 
+16. **外部セッション登録**
+    - `clux add <session>[:<window>]` コマンドで、cluxセッション外で動いているClaude Codeを手動登録
+    - 登録情報は設定ファイルに保存
+    - 一覧に表示し、切り替え・ステータス確認が可能
+
 ## アーキテクチャ
 
 ```
-┌──────────────────────────────────┐
-│  Ghostty                         │
-│  ┌────────────────────────────┐  │
-│  │  tmux popup                │  │
-│  │  ┌──────────────────────┐  │  │
-│  │  │  Heimdall (TUI)     │  │  │
-│  │  │                      │  │  │
-│  │  │  Session List        │  │  │
-│  │  │  + Status            │  │  │
-│  │  │  + Preview (P1)      │  │  │
-│  │  │                      │  │  │
-│  │  │  Command Palette     │  │  │
-│  │  │  (Ctrl+P)            │  │  │
-│  │  │                      │  │  │
-│  │  │  Shortcut Hints      │  │  │
-│  │  └──────────────────────┘  │  │
-│  └────────────────────────────┘  │
-│                                  │
-│  ┌──────┐ ┌──────┐ ┌──────┐     │
-│  │repo-a│ │repo-b│ │repo-c│     │  ← tmux sessions (各リポ)
-│  │claude│ │claude│ │claude│     │
-│  └──────┘ └──────┘ └──────┘     │
-└──────────────────────────────────┘
+┌──────────────────────────────────────────┐
+│  Ghostty                                  │
+│  ┌──────────────────────────────────────┐│
+│  │  tmux session "clux"                 ││
+│  │                                      ││
+│  │  ┌────────┐ ┌────────┐ ┌────────┐   ││
+│  │  │window 0│ │window 1│ │window 2│   ││  ← 各windowにClaude Code
+│  │  │repo-a  │ │repo-b  │ │repo-c  │   ││
+│  │  │claude  │ │claude  │ │claude  │   ││
+│  │  └────────┘ └────────┘ └────────┘   ││
+│  │                                      ││
+│  │  ┌────────────────────────────────┐  ││
+│  │  │  Clux (TUI) — popup           │  ││
+│  │  │  Session List + Status         │  ││
+│  │  │  Command Palette (Ctrl+P)      │  ││
+│  │  │  Shortcut Hints                │  ││
+│  │  └────────────────────────────────┘  ││
+│  └──────────────────────────────────────┘│
+└──────────────────────────────────────────┘
 ```
 
 ## tmuxインターフェース
+
+cluxセッション名は `clux` をデフォルトとする。
 
 ツールが使用するtmuxコマンド:
 
 | 用途 | コマンド |
 |------|---------|
-| セッション一覧取得 | `tmux list-sessions -F "#{session_name}"` |
-| 作業ディレクトリ取得 | `tmux display-message -t <session>:0.0 -p "#{pane_current_path}"` |
-| Claude Code検出・ステータス判定 | `tmux capture-pane -t <session>:0.0 -p -e` |
-| セッション作成 | `tmux new-session -d -s <name> -c <dir>` |
-| セッションkill | `tmux kill-session -t <name>` |
-| セッションアタッチ | `tmux switch-client -t <session>` |
+| cluxセッション存在確認 | `tmux has-session -t clux` |
+| cluxセッション作成 | `tmux new-session -d -s clux` |
+| window一覧取得 | `tmux list-windows -t clux -F "#{window_index} #{window_name}"` |
+| 作業ディレクトリ取得 | `tmux display-message -t clux:<window>.0 -p "#{pane_current_path}"` |
+| Claude Code検出・ステータス判定 | `tmux capture-pane -t clux:<window>.0 -p` |
+| window作成（CC起動） | `tmux new-window -t clux -n <name> -c <dir>` + `tmux send-keys` |
+| window kill | `tmux kill-window -t clux:<window>` |
+| window切り替え | `tmux select-window -t clux:<window>` |
+| window名変更 | `tmux rename-window -t clux:<window> <new-name>` |
 
 補足:
 
-- **作業ディレクトリ**: `session_path` はセッション開始時のディレクトリで `cd` 後に更新されないため、`pane_current_path` を使用する
-- **検出対象pane**: 各セッションの最初のウィンドウの最初のpane を対象とする。ウィンドウやpaneが分割・削除されている環境では検出できない場合があるが、ベストエフォートとして許容する
-- **Claude Code検出とステータス判定は二段階**: まず `capture-pane` の内容からClaude Code特有のUIパターンで「Claude Codeが動いているか」を判定し、動いていないセッションは一覧に表示しない。次にClaude Codeが検出されたセッションに対してステータス（Waiting / Working / Idle）を判定する。ステータスが判定できない場合は Unknown として一覧に表示する（除外はしない）
+- **作業ディレクトリ**: `pane_current_path` を使用する（`session_path` は `cd` 後に更新されないため）
+- **検出対象pane**: 各windowの最初のpane（`.0`）を対象とする。paneが分割されている環境では検出できない場合があるが、ベストエフォートとして許容する
+- **Claude Code検出とステータス判定は二段階**: まず `capture-pane` の内容からClaude Code特有のUIパターンで「Claude Codeが動いているか」を判定し、動いていないwindowは一覧に表示しない。次にClaude Codeが検出されたwindowに対してステータス（Waiting / Working / Idle）を判定する。ステータスが判定できない場合は Unknown として一覧に表示する（除外はしない）
 - **`pane_current_command` 不使用**: Claude Codeが `node` として表示され他のnodeプロセスと区別できないため使用しない
-- **アタッチ**: `switch-client` 実行後、heimdallプロセスを終了する
+- **切り替え**: `select-window` 実行後、cluxプロセスを終了する
 
 ## ステータス検出ロジック
 
@@ -253,14 +279,15 @@ VSCodeの `Cmd+Shift+P` / Neovimの Telescope と同じ思想。
 ## 開発フェーズ
 
 ### Phase 1: Bubble Tea MVP（1〜2日）
-- セッション一覧 + ステータス + 切り替え
+- cluxセッション内のwindow一覧 + ステータス + 切り替え
 - コマンドパレット + ショートカットヒント
-- `go install github.com/tanaka0325/heimdall@latest` でインストール可能に
-- シェルエイリアス `alias heim=heimdall` の設定例をREADMEに記載
+- `go install github.com/tanaka0325/clux@latest` でインストール可能に
+- シェルエイリアス `alias clx=clux` の設定例をREADMEに記載
 
 ### Phase 2: 機能拡充（随時）
 - ライブプレビュー、フィルタリング、セッション作成/管理
 - git情報表示
+- 外部セッション手動登録
 
 ## 設計方針
 
