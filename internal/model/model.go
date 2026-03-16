@@ -24,6 +24,7 @@ const (
 	ModeFilter
 	ModeNewSession
 	ModeConfirmKill
+	ModeAddExternal
 )
 
 // Custom message types.
@@ -35,6 +36,8 @@ type (
 	windowKilledMsg      struct{}
 	sessionUnregistered  struct{} // external session unregistered from config
 	previewMsg           string   // pane content for preview
+	externalWindowsMsg   []tmux.ExternalWindowInfo
+	externalAddedMsg     struct{} // session registered successfully
 )
 
 // Model is the main Bubble Tea model for Clux.
@@ -64,6 +67,12 @@ type Model struct {
 	// Preview mode
 	previewEnabled bool   // toggle state, default false
 	previewContent string // captured pane content for selected session
+
+	// Add external session mode
+	externalWindows    []tmux.ExternalWindowInfo // all available windows
+	filteredExtWindows []tmux.ExternalWindowInfo // filtered by search
+	addExtInput        textinput.Model
+	addExtCursor       int
 }
 
 // New creates and returns an initialized Model.
@@ -76,6 +85,10 @@ func New() Model {
 	ni.Placeholder = "Search repository..."
 	ni.CharLimit = 64
 
+	ai := textinput.New()
+	ai.Placeholder = "Search session:window..."
+	ai.CharLimit = 64
+
 	cfg, _ := config.Load()
 	if cfg == nil {
 		cfg = &config.Config{}
@@ -85,6 +98,7 @@ func New() Model {
 		mode:            ModeList,
 		filterInput:     ti,
 		newSessionInput: ni,
+		addExtInput:     ai,
 		cfg:             cfg,
 	}
 }
@@ -199,6 +213,31 @@ func applyFilter(sessions []session.Session, query string) []session.Session {
 	return result
 }
 
+func fetchExternalWindowsCmd() tea.Msg {
+	windows, err := tmux.ListAllWindows()
+	if err != nil {
+		return errMsg(err)
+	}
+	return externalWindowsMsg(windows)
+}
+
+// filterExtWindows does fuzzy matching on "session:index windowname dir" combined.
+func filterExtWindows(windows []tmux.ExternalWindowInfo, query string) []tmux.ExternalWindowInfo {
+	if query == "" {
+		return windows
+	}
+	combined := make([]string, len(windows))
+	for i, w := range windows {
+		combined[i] = w.Session + ":" + w.WindowIndex + " " + w.WindowName + " " + w.Dir
+	}
+	matches := fuzzy.Find(query, combined)
+	result := make([]tmux.ExternalWindowInfo, len(matches))
+	for i, m := range matches {
+		result[i] = windows[m.Index]
+	}
+	return result
+}
+
 func filterDirs(dirs []string, query string) []string {
 	if query == "" {
 		return dirs
@@ -274,6 +313,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case externalWindowsMsg:
+		m.externalWindows = []tmux.ExternalWindowInfo(msg)
+		filtered := filterExtWindows(m.externalWindows, m.addExtInput.Value())
+		m.filteredExtWindows = excludeRegistered(filtered, m.cfg)
+		if len(m.filteredExtWindows) == 0 {
+			m.addExtCursor = 0
+		} else if m.addExtCursor >= len(m.filteredExtWindows) {
+			m.addExtCursor = len(m.filteredExtWindows) - 1
+		}
+		return m, nil
+
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+." {
 			return m, tea.Quit
@@ -287,6 +337,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateNewSession(msg)
 		case ModeConfirmKill:
 			return m.updateConfirmKill(msg)
+		case ModeAddExternal:
+			return m.updateAddExternal(msg)
 		}
 	}
 
@@ -338,6 +390,14 @@ func (m Model) updateList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		} else {
 			m.filteredDirs = m.repoDirs
 		}
+		return m, tea.Batch(cmds...)
+
+	case "a":
+		m.mode = ModeAddExternal
+		m.err = nil
+		m.addExtInput.SetValue("")
+		m.addExtCursor = 0
+		cmds := []tea.Cmd{m.addExtInput.Focus(), fetchExternalWindowsCmd}
 		return m, tea.Batch(cmds...)
 
 	case "K":
@@ -504,6 +564,73 @@ func (m Model) updateNewSession(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
+func (m Model) updateAddExternal(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "enter":
+		if len(m.filteredExtWindows) > 0 {
+			ext := m.filteredExtWindows[m.addExtCursor]
+			if err := m.cfg.Add(ext.Session, ext.WindowIndex); err != nil {
+				m.err = err
+				return m, nil
+			}
+			if err := m.cfg.Save(); err != nil {
+				m.err = err
+				return m, nil
+			}
+			m.mode = ModeList
+			m.addExtInput.Blur()
+			return m, fetchSessionsCmdWithExternals(m.cfg)
+		}
+		return m, nil
+
+	case "esc":
+		m.mode = ModeList
+		m.addExtInput.Blur()
+		return m, nil
+
+	case "up", "ctrl+k":
+		if len(m.filteredExtWindows) > 0 {
+			m.addExtCursor = (m.addExtCursor - 1 + len(m.filteredExtWindows)) % len(m.filteredExtWindows)
+		}
+		return m, nil
+
+	case "down", "ctrl+j":
+		if len(m.filteredExtWindows) > 0 {
+			m.addExtCursor = (m.addExtCursor + 1) % len(m.filteredExtWindows)
+		}
+		return m, nil
+
+	default:
+		var cmd tea.Cmd
+		m.addExtInput, cmd = m.addExtInput.Update(msg)
+		// Re-filter; also exclude already-registered windows.
+		allFiltered := filterExtWindows(m.externalWindows, m.addExtInput.Value())
+		m.filteredExtWindows = excludeRegistered(allFiltered, m.cfg)
+		if m.addExtCursor >= len(m.filteredExtWindows) {
+			m.addExtCursor = 0
+		}
+		return m, cmd
+	}
+}
+
+// excludeRegistered removes windows that are already registered in cfg.
+func excludeRegistered(windows []tmux.ExternalWindowInfo, cfg *config.Config) []tmux.ExternalWindowInfo {
+	if cfg == nil || len(cfg.ExternalSessions) == 0 {
+		return windows
+	}
+	registered := make(map[string]bool, len(cfg.ExternalSessions))
+	for _, es := range cfg.ExternalSessions {
+		registered[es.Session+":"+es.Window] = true
+	}
+	var out []tmux.ExternalWindowInfo
+	for _, w := range windows {
+		if !registered[w.Session+":"+w.WindowIndex] {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
 // --- View ---
 
 var (
@@ -557,6 +684,10 @@ func (m Model) View() tea.View {
 
 	if m.mode == ModeNewSession {
 		return newView(m.viewNewSession(&b))
+	}
+
+	if m.mode == ModeAddExternal {
+		return newView(m.viewAddExternal(&b))
 	}
 
 	// Header.
@@ -657,7 +788,7 @@ func (m Model) View() tea.View {
 		if m.previewEnabled {
 			previewLabel = "p:preview(on)"
 		}
-		b.WriteString(styleHelpBar.Render("Enter:attach  n:new  K:kill  R:refresh  " + previewLabel + "  /:filter  q:quit"))
+		b.WriteString(styleHelpBar.Render("Enter:attach  n:new  a:add-ext  K:kill  R:refresh  " + previewLabel + "  /:filter  q:quit"))
 	}
 
 	return newView(b.String())
@@ -703,6 +834,52 @@ func (m Model) viewNewSession(b *strings.Builder) string {
 
 	b.WriteString("\n\n")
 	b.WriteString(styleHelpBar.Render("Enter:create  Esc:cancel  ↑/↓:navigate"))
+
+	return b.String()
+}
+
+func (m Model) viewAddExternal(b *strings.Builder) string {
+	if m.err != nil {
+		b.WriteString(styleError.Render("Error: " + m.err.Error()))
+		b.WriteString("\n\n")
+	}
+	b.WriteString(styleHeader.Render("Add External Session"))
+	b.WriteString("\n\n")
+	b.WriteString(" ")
+	b.WriteString(m.addExtInput.View())
+	b.WriteString("\n\n")
+
+	if len(m.filteredExtWindows) == 0 {
+		b.WriteString(styleHelpBar.Render(" No external windows found."))
+	} else {
+		// Show at most 20 items with viewport offset to keep cursor visible.
+		maxShow := 20
+		offset := 0
+		if m.addExtCursor >= maxShow {
+			offset = m.addExtCursor - maxShow + 1
+		}
+		end := offset + maxShow
+		if end > len(m.filteredExtWindows) {
+			end = len(m.filteredExtWindows)
+		}
+		for i := offset; i < end; i++ {
+			w := m.filteredExtWindows[i]
+			dir := styleDir.Render(shortenDir(w.Dir))
+			row := fmt.Sprintf(" %s:%s  %-20s  %s", w.Session, w.WindowIndex, w.WindowName, dir)
+			if i == m.addExtCursor {
+				b.WriteString(styleSelected.Render(row))
+			} else {
+				b.WriteString(row)
+			}
+			b.WriteString("\n")
+		}
+		if end < len(m.filteredExtWindows) {
+			b.WriteString(styleHelpBar.Render(fmt.Sprintf("\n   ... and %d more", len(m.filteredExtWindows)-end)))
+		}
+	}
+
+	b.WriteString("\n\n")
+	b.WriteString(styleHelpBar.Render("Enter:add  Esc:cancel  ↑/↓:navigate"))
 
 	return b.String()
 }

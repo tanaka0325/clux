@@ -207,6 +207,51 @@ func scanWindow(sessionName, windowIndex string) *session.Session {
 	}
 }
 
+// ExternalWindowInfo holds metadata for a window in any tmux session.
+type ExternalWindowInfo struct {
+	Session     string // tmux session name
+	WindowIndex string
+	WindowName  string
+	Dir         string // pane_current_path
+}
+
+// ListAllWindows returns all windows across all tmux sessions, excluding the clux session.
+func ListAllWindows() ([]ExternalWindowInfo, error) {
+	out, err := exec.Command("tmux", "list-windows", "-a", "-F", "#{session_name}\t#{window_index}\t#{window_name}\t#{pane_current_path}").Output()
+	if err != nil {
+		return nil, fmt.Errorf("listing all windows: %w", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	var windows []ExternalWindowInfo
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 4)
+		if len(parts) < 4 {
+			continue
+		}
+		sessionName := parts[0]
+		if sessionName == SessionName {
+			continue
+		}
+		idx := parts[1]
+		if !validWindowIndex.MatchString(idx) {
+			continue
+		}
+		windows = append(windows, ExternalWindowInfo{
+			Session:     sessionName,
+			WindowIndex: idx,
+			WindowName:  parts[2],
+			Dir:         parts[3],
+		})
+	}
+
+	return windows, nil
+}
+
 // CreateWindow creates a new window in the clux session with the given name and directory,
 // running Claude Code directly. The window closes automatically when Claude Code exits.
 func CreateWindow(name, dir string) error {
