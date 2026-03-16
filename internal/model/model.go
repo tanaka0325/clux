@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/sahilm/fuzzy"
+	"github.com/tanaka0325/clux/internal/config"
 	"github.com/tanaka0325/clux/internal/session"
 	"github.com/tanaka0325/clux/internal/tmux"
 )
@@ -27,12 +28,13 @@ const (
 
 // Custom message types.
 type (
-	sessionsMsg     []session.Session
-	errMsg          error
-	tickMsg         time.Time
-	ghqDirsMsg      []string
-	windowKilledMsg struct{}
-	previewMsg      string // pane content for preview
+	sessionsMsg          []session.Session
+	errMsg               error
+	tickMsg              time.Time
+	ghqDirsMsg           []string
+	windowKilledMsg      struct{}
+	sessionUnregistered  struct{} // external session unregistered from config
+	previewMsg           string   // pane content for preview
 )
 
 // Model is the main Bubble Tea model for Clux.
@@ -45,10 +47,13 @@ type Model struct {
 	height      int
 	err         error
 	filterInput textinput.Model
+	cfg         *config.Config // persistent config for external sessions
 
 	// Confirm kill mode
 	confirmTarget      string // window name for display
 	confirmWindowIndex string // window index for tmux command
+	confirmExternal    bool   // true if confirming unregister (not kill)
+	confirmSessionName string // tmux session name for external sessions
 
 	// New session mode
 	repoDirs         []string // all dirs from ghq
@@ -71,10 +76,16 @@ func New() Model {
 	ni.Placeholder = "Search repository..."
 	ni.CharLimit = 64
 
+	cfg, _ := config.Load()
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
+
 	return Model{
 		mode:            ModeList,
 		filterInput:     ti,
 		newSessionInput: ni,
+		cfg:             cfg,
 	}
 }
 
@@ -91,12 +102,18 @@ func (m Model) Err() error                   { return m.err }
 
 // --- Command functions ---
 
-func fetchSessionsCmd() tea.Msg {
-	sessions, err := tmux.ListWindows()
-	if err != nil {
-		return errMsg(err)
+func fetchSessionsCmdWithExternals(cfg *config.Config) func() tea.Msg {
+	return func() tea.Msg {
+		sessions, err := tmux.ListWindows()
+		if err != nil {
+			return errMsg(err)
+		}
+		if cfg != nil && len(cfg.ExternalSessions) > 0 {
+			ext := tmux.ListExternalWindows(cfg.ExternalSessions)
+			sessions = append(sessions, ext...)
+		}
+		return sessionsMsg(sessions)
 	}
-	return sessionsMsg(sessions)
 }
 
 func doTick() tea.Cmd {
@@ -105,9 +122,13 @@ func doTick() tea.Cmd {
 	})
 }
 
-func fetchPreviewCmd(windowIndex string) tea.Cmd {
+func fetchPreviewCmdForSession(s session.Session) tea.Cmd {
 	return func() tea.Msg {
-		content, err := tmux.CapturePane(windowIndex)
+		sessionName := tmux.SessionName
+		if s.External && s.SessionName != "" {
+			sessionName = s.SessionName
+		}
+		content, err := tmux.CapturePaneForSession(sessionName, s.WindowIndex)
 		if err != nil {
 			return previewMsg("")
 		}
@@ -194,7 +215,7 @@ func filterDirs(dirs []string, query string) []string {
 
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(
-		fetchSessionsCmd,
+		fetchSessionsCmdWithExternals(m.cfg),
 		doTick(),
 	)
 }
@@ -218,7 +239,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cursor = len(m.filtered) - 1
 		}
 		if m.previewEnabled && len(m.filtered) > 0 {
-			return m, fetchPreviewCmd(m.filtered[m.cursor].WindowIndex)
+			return m, fetchPreviewCmdForSession(m.filtered[m.cursor])
 		}
 		return m, nil
 
@@ -232,16 +253,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tickMsg:
 		if m.mode == ModeList || m.mode == ModeFilter {
-			cmds := []tea.Cmd{fetchSessionsCmd, doTick()}
+			cmds := []tea.Cmd{fetchSessionsCmdWithExternals(m.cfg), doTick()}
 			if m.previewEnabled && len(m.filtered) > 0 {
-				cmds = append(cmds, fetchPreviewCmd(m.filtered[m.cursor].WindowIndex))
+				cmds = append(cmds, fetchPreviewCmdForSession(m.filtered[m.cursor]))
 			}
 			return m, tea.Batch(cmds...)
 		}
 		return m, doTick()
 
 	case windowKilledMsg:
-		return m, fetchSessionsCmd
+		return m, fetchSessionsCmdWithExternals(m.cfg)
 
 	case ghqDirsMsg:
 		m.repoDirs = []string(msg)
@@ -278,7 +299,7 @@ func (m Model) updateList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if len(m.filtered) > 0 {
 			m.cursor = (m.cursor - 1 + len(m.filtered)) % len(m.filtered)
 			if m.previewEnabled {
-				return m, fetchPreviewCmd(m.filtered[m.cursor].WindowIndex)
+				return m, fetchPreviewCmdForSession(m.filtered[m.cursor])
 			}
 		}
 
@@ -286,15 +307,20 @@ func (m Model) updateList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if len(m.filtered) > 0 {
 			m.cursor = (m.cursor + 1) % len(m.filtered)
 			if m.previewEnabled {
-				return m, fetchPreviewCmd(m.filtered[m.cursor].WindowIndex)
+				return m, fetchPreviewCmdForSession(m.filtered[m.cursor])
 			}
 		}
 
 	case "enter":
 		if len(m.filtered) > 0 {
-			windowIndex := m.filtered[m.cursor].WindowIndex
+			s := m.filtered[m.cursor]
+			sessionName := tmux.SessionName
+			if s.External && s.SessionName != "" {
+				sessionName = s.SessionName
+			}
+			windowIndex := s.WindowIndex
 			return m, func() tea.Msg {
-				if err := tmux.SwitchWindow(windowIndex); err != nil {
+				if err := tmux.SwitchToWindow(sessionName, windowIndex); err != nil {
 					return errMsg(err)
 				}
 				return tea.QuitMsg{}
@@ -319,17 +345,19 @@ func (m Model) updateList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			s := m.filtered[m.cursor]
 			m.confirmTarget = s.DisplayName()
 			m.confirmWindowIndex = s.WindowIndex
+			m.confirmExternal = s.External
+			m.confirmSessionName = s.SessionName
 			m.err = nil
 			m.mode = ModeConfirmKill
 		}
 
 	case "R":
-		return m, fetchSessionsCmd
+		return m, fetchSessionsCmdWithExternals(m.cfg)
 
 	case "p":
 		m.previewEnabled = !m.previewEnabled
 		if m.previewEnabled && len(m.filtered) > 0 {
-			return m, fetchPreviewCmd(m.filtered[m.cursor].WindowIndex)
+			return m, fetchPreviewCmdForSession(m.filtered[m.cursor])
 		}
 		if !m.previewEnabled {
 			m.previewContent = ""
@@ -350,19 +378,37 @@ func (m Model) updateConfirmKill(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "y":
 		windowIndex := m.confirmWindowIndex
+		isExternal := m.confirmExternal
+		extSessionName := m.confirmSessionName
+		cfg := m.cfg
 		m.confirmTarget = ""
 		m.confirmWindowIndex = ""
+		m.confirmExternal = false
+		m.confirmSessionName = ""
 		m.mode = ModeList
+		if isExternal {
+			// Unregister external session (don't kill the window).
+			return m, func() tea.Msg {
+				if err := cfg.Remove(extSessionName, windowIndex); err != nil {
+					return errMsg(err)
+				}
+				if err := cfg.Save(); err != nil {
+					return errMsg(err)
+				}
+				return windowKilledMsg{}
+			}
+		}
 		return m, func() tea.Msg {
 			if err := tmux.KillWindow(windowIndex); err != nil {
 				return errMsg(err)
 			}
-			// Return a dedicated message, handled by Update to trigger fetch
 			return windowKilledMsg{}
 		}
 	case "n", "esc":
 		m.confirmTarget = ""
 		m.confirmWindowIndex = ""
+		m.confirmExternal = false
+		m.confirmSessionName = ""
 		m.mode = ModeList
 	}
 	return m, nil
@@ -375,9 +421,14 @@ func (m Model) updateFilter(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.filterInput.Blur()
 		m.mode = ModeList
 		if len(m.filtered) > 0 {
-			windowIndex := m.filtered[m.cursor].WindowIndex
+			s := m.filtered[m.cursor]
+			sessionName := tmux.SessionName
+			if s.External && s.SessionName != "" {
+				sessionName = s.SessionName
+			}
+			windowIndex := s.WindowIndex
 			return m, func() tea.Msg {
-				if err := tmux.SwitchWindow(windowIndex); err != nil {
+				if err := tmux.SwitchToWindow(sessionName, windowIndex); err != nil {
 					return errMsg(err)
 				}
 				return tea.QuitMsg{}
@@ -661,9 +712,15 @@ func (m Model) viewConfirmKill(b *strings.Builder) string {
 		b.WriteString(styleError.Render("Error: " + m.err.Error()))
 		b.WriteString("\n\n")
 	}
-	b.WriteString(fmt.Sprintf("Kill session %q? (y/n)", m.confirmTarget))
-	b.WriteString("\n\n")
-	b.WriteString(styleHelpBar.Render("y:kill  n/Esc:cancel"))
+	if m.confirmExternal {
+		b.WriteString(fmt.Sprintf("Unregister external session %q? (y/n)", m.confirmTarget))
+		b.WriteString("\n\n")
+		b.WriteString(styleHelpBar.Render("y:unregister  n/Esc:cancel"))
+	} else {
+		b.WriteString(fmt.Sprintf("Kill session %q? (y/n)", m.confirmTarget))
+		b.WriteString("\n\n")
+		b.WriteString(styleHelpBar.Render("y:kill  n/Esc:cancel"))
+	}
 
 	return b.String()
 }
