@@ -53,6 +53,29 @@ type windowInfo struct {
 	dir       string
 }
 
+// captureResult holds the result of a concurrent pane capture.
+type captureResult struct {
+	content string
+	err     error
+}
+
+// capturePanesConcurrently captures the plain content of all given panes concurrently.
+// Each result corresponds to the pane at the same index in the input slice.
+func capturePanesConcurrently(sessionName string, panes []windowInfo) []captureResult {
+	results := make([]captureResult, len(panes))
+	var wg sync.WaitGroup
+	for i, p := range panes {
+		wg.Add(1)
+		go func(i int, idx, paneIdx string) {
+			defer wg.Done()
+			content, err := capturePaneContentForSession(sessionName, idx, paneIdx)
+			results[i] = captureResult{content: content, err: err}
+		}(i, p.index, p.paneIndex)
+	}
+	wg.Wait()
+	return results
+}
+
 // parseListPanesOutput parses the tab-separated output of tmux list-panes
 // with format "#{window_index}\t#{pane_index}\t#{window_name}\t#{pane_current_path}".
 func parseListPanesOutput(output string) []windowInfo {
@@ -94,22 +117,7 @@ func ListWindows() ([]session.Session, error) {
 		return nil, nil
 	}
 
-	// Capture pane content concurrently.
-	type captureResult struct {
-		content string
-		err     error
-	}
-	results := make([]captureResult, len(windows))
-	var wg sync.WaitGroup
-	for i, w := range windows {
-		wg.Add(1)
-		go func(i int, idx, paneIdx string) {
-			defer wg.Done()
-			content, err := capturePaneContentForSession(SessionName, idx, paneIdx)
-			results[i] = captureResult{content: content, err: err}
-		}(i, w.index, w.paneIndex)
-	}
-	wg.Wait()
+	results := capturePanesConcurrently(SessionName, windows)
 
 	var sessions []session.Session
 	for i, w := range windows {
@@ -205,22 +213,7 @@ func ScanPanes(sessionName, windowIndex string) []session.Session {
 		return nil
 	}
 
-	// Capture pane content concurrently.
-	type captureResult struct {
-		content string
-		err     error
-	}
-	captures := make([]captureResult, len(panes))
-	var wg sync.WaitGroup
-	for i, p := range panes {
-		wg.Add(1)
-		go func(i int, paneIdx string) {
-			defer wg.Done()
-			content, err := capturePaneContentForSession(sessionName, windowIndex, paneIdx)
-			captures[i] = captureResult{content: content, err: err}
-		}(i, p.paneIndex)
-	}
-	wg.Wait()
+	captures := capturePanesConcurrently(sessionName, panes)
 
 	var result []session.Session
 	for i, p := range panes {
@@ -535,11 +528,8 @@ func SwitchToWindow(sessionName, windowIndex, paneIndex string) error {
 
 // SendKeys sends a key sequence to a specific pane in a window.
 func SendKeys(sessionName, windowIndex, paneIndex, keys string) error {
-	if !validWindowIndex.MatchString(windowIndex) {
-		return fmt.Errorf("invalid window index %q", windowIndex)
-	}
-	if !validWindowIndex.MatchString(paneIndex) {
-		return fmt.Errorf("invalid pane index %q", paneIndex)
+	if err := validatePaneTarget(windowIndex, paneIndex); err != nil {
+		return err
 	}
 	target := sessionName + ":" + windowIndex + "." + paneIndex
 	if err := exec.Command("tmux", "send-keys", "-t", target, keys, "Enter").Run(); err != nil {
@@ -552,11 +542,8 @@ func SendKeys(sessionName, windowIndex, paneIndex, keys string) error {
 // then sends Enter as a separate key press. This is safe for arbitrary prompt text that may
 // contain characters tmux would otherwise interpret as key names (e.g., "Up", "C-c").
 func SendKeysLiteral(sessionName, windowIndex, paneIndex, text string) error {
-	if !validWindowIndex.MatchString(windowIndex) {
-		return fmt.Errorf("invalid window index %q", windowIndex)
-	}
-	if !validWindowIndex.MatchString(paneIndex) {
-		return fmt.Errorf("invalid pane index %q", paneIndex)
+	if err := validatePaneTarget(windowIndex, paneIndex); err != nil {
+		return err
 	}
 	target := sessionName + ":" + windowIndex + "." + paneIndex
 	// -l sends the text literally, preventing tmux from interpreting key names.

@@ -484,10 +484,13 @@ func TestGroupedSessionName(t *testing.T) {
 
 // --- SendKeys validation ---
 
-func TestSendKeys_InvalidIndex(t *testing.T) {
+func TestSendKeys_InvalidWindowIndex(t *testing.T) {
 	if err := SendKeys("sess", "abc", "0", "keys"); err == nil {
 		t.Error("expected error for invalid windowIndex")
 	}
+}
+
+func TestSendKeys_InvalidPaneIndex(t *testing.T) {
 	if err := SendKeys("sess", "0", "abc", "keys"); err == nil {
 		t.Error("expected error for invalid paneIndex")
 	}
@@ -495,10 +498,13 @@ func TestSendKeys_InvalidIndex(t *testing.T) {
 
 // --- SendKeysLiteral validation ---
 
-func TestSendKeysLiteral_InvalidIndex(t *testing.T) {
+func TestSendKeysLiteral_InvalidWindowIndex(t *testing.T) {
 	if err := SendKeysLiteral("sess", "abc", "0", "text"); err == nil {
 		t.Error("expected error for invalid windowIndex")
 	}
+}
+
+func TestSendKeysLiteral_InvalidPaneIndex(t *testing.T) {
 	if err := SendKeysLiteral("sess", "0", "abc", "text"); err == nil {
 		t.Error("expected error for invalid paneIndex")
 	}
