@@ -722,19 +722,30 @@ func detectStatusFromContent(content string) (status session.Status, isClaudeCod
 	return session.StatusUnknown, true
 }
 
+var (
+	debugEnabled  = os.Getenv("CLUX_DEBUG") == "1"
+	debugFile     *os.File
+	debugFileOnce sync.Once
+)
+
 // debugLog appends a log line to /tmp/clux-debug.log when CLUX_DEBUG=1 is set.
-// If the file cannot be opened, the call is silently skipped.
+// The file is opened once and kept open for the lifetime of the process.
 func debugLog(msg string) {
-	if os.Getenv("CLUX_DEBUG") != "1" {
+	if !debugEnabled {
 		return
 	}
-	f, err := os.OpenFile("/tmp/clux-debug.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-	if err != nil {
+	debugFileOnce.Do(func() {
+		f, err := os.OpenFile("/tmp/clux-debug.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err != nil {
+			return
+		}
+		debugFile = f
+	})
+	if debugFile == nil {
 		return
 	}
-	defer f.Close()
 	ts := time.Now().Format("2006-01-02 15:04:05")
-	fmt.Fprintf(f, "%s %s\n", ts, msg)
+	fmt.Fprintf(debugFile, "%s %s\n", ts, msg)
 }
 
 // detectStatusWithHooksForSession determines status using hooks (@claude-status) first,
