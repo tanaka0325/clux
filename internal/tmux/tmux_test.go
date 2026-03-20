@@ -764,3 +764,156 @@ func TestDeduplicateWindowName(t *testing.T) {
 		})
 	}
 }
+
+// --- detectStatusWithHooksForSession (mocked) ---
+
+// withMockedDeps sets up mocked getClaudeStatusFn and hasActiveChildrenFn for a test,
+// restoring the originals when the test completes.
+func withMockedDeps(t *testing.T, statusFn func(string, string, string) string, childrenFn func(string, string, string) bool) {
+	t.Helper()
+	origStatus := getClaudeStatusFn
+	origChildren := hasActiveChildrenFn
+	getClaudeStatusFn = statusFn
+	hasActiveChildrenFn = childrenFn
+	t.Cleanup(func() {
+		getClaudeStatusFn = origStatus
+		hasActiveChildrenFn = origChildren
+	})
+}
+
+func TestDetectStatusWithHooks_Tier1IdleReturnsImmediately(t *testing.T) {
+	withMockedDeps(t,
+		func(_, _, _ string) string { return "idle" },
+		func(_, _, _ string) bool { t.Error("hasActiveChildren should not be called"); return false },
+	)
+	content := "-- INSERT --\nsome output\n❯ "
+	st, isCC := detectStatusWithHooksForSession(content, "clux", "0", "0")
+	if st != session.StatusIdle {
+		t.Errorf("expected StatusIdle, got %v", st)
+	}
+	if !isCC {
+		t.Error("expected isClaudeCode=true")
+	}
+}
+
+func TestDetectStatusWithHooks_Tier1WaitingReturnsImmediately(t *testing.T) {
+	withMockedDeps(t,
+		func(_, _, _ string) string { return "waiting" },
+		func(_, _, _ string) bool { t.Error("hasActiveChildren should not be called"); return false },
+	)
+	content := "-- INSERT --\nDo you want to proceed?"
+	st, isCC := detectStatusWithHooksForSession(content, "clux", "0", "0")
+	if st != session.StatusWaiting {
+		t.Errorf("expected StatusWaiting, got %v", st)
+	}
+	if !isCC {
+		t.Error("expected isClaudeCode=true")
+	}
+}
+
+func TestDetectStatusWithHooks_Tier1WorkingFallsThrough(t *testing.T) {
+	// Tier1 says "working" but tier3 content shows idle → should override to idle
+	withMockedDeps(t,
+		func(_, _, _ string) string { return "working" },
+		func(_, _, _ string) bool { return false },
+	)
+	content := "-- INSERT --\nsome output\n❯ "
+	st, isCC := detectStatusWithHooksForSession(content, "clux", "0", "0")
+	if st != session.StatusIdle {
+		t.Errorf("expected StatusIdle (tier3 override), got %v", st)
+	}
+	if !isCC {
+		t.Error("expected isClaudeCode=true")
+	}
+}
+
+func TestDetectStatusWithHooks_Tier2ActiveChildrenReturnsWorking(t *testing.T) {
+	withMockedDeps(t,
+		func(_, _, _ string) string { return "" }, // no hook
+		func(_, _, _ string) bool { return true },  // has children
+	)
+	content := "-- INSERT --\nsome output"
+	st, isCC := detectStatusWithHooksForSession(content, "clux", "0", "0")
+	if st != session.StatusWorking {
+		t.Errorf("expected StatusWorking from tier2, got %v", st)
+	}
+	if !isCC {
+		t.Error("expected isClaudeCode=true")
+	}
+}
+
+func TestDetectStatusWithHooks_Tier3WaitingFromContent(t *testing.T) {
+	withMockedDeps(t,
+		func(_, _, _ string) string { return "" },
+		func(_, _, _ string) bool { return false },
+	)
+	content := "-- INSERT --\nDo you want to proceed?"
+	st, isCC := detectStatusWithHooksForSession(content, "clux", "0", "0")
+	if st != session.StatusWaiting {
+		t.Errorf("expected StatusWaiting from tier3, got %v", st)
+	}
+	if !isCC {
+		t.Error("expected isClaudeCode=true")
+	}
+}
+
+func TestDetectStatusWithHooks_Tier3IdleFromContent(t *testing.T) {
+	withMockedDeps(t,
+		func(_, _, _ string) string { return "" },
+		func(_, _, _ string) bool { return false },
+	)
+	content := "-- INSERT --\nsome text\n❯ "
+	st, isCC := detectStatusWithHooksForSession(content, "clux", "0", "0")
+	if st != session.StatusIdle {
+		t.Errorf("expected StatusIdle from tier3, got %v", st)
+	}
+	if !isCC {
+		t.Error("expected isClaudeCode=true")
+	}
+}
+
+func TestDetectStatusWithHooks_Tier1WorkingFallbackWhenTier3Unknown(t *testing.T) {
+	// Tier1 says "working", tier3 can't determine → should use tier1 working
+	withMockedDeps(t,
+		func(_, _, _ string) string { return "working" },
+		func(_, _, _ string) bool { return false },
+	)
+	content := "-- INSERT --\nsome unrecognized output"
+	st, isCC := detectStatusWithHooksForSession(content, "clux", "0", "0")
+	if st != session.StatusWorking {
+		t.Errorf("expected StatusWorking (tier1 fallback), got %v", st)
+	}
+	if !isCC {
+		t.Error("expected isClaudeCode=true")
+	}
+}
+
+func TestDetectStatusWithHooks_NotClaudeCode(t *testing.T) {
+	withMockedDeps(t,
+		func(_, _, _ string) string { return "" },
+		func(_, _, _ string) bool { return false },
+	)
+	content := "regular shell output"
+	st, isCC := detectStatusWithHooksForSession(content, "clux", "0", "0")
+	if st != session.StatusUnknown {
+		t.Errorf("expected StatusUnknown, got %v", st)
+	}
+	if isCC {
+		t.Error("expected isClaudeCode=false")
+	}
+}
+
+func TestDetectStatusWithHooks_NoHookNoChildrenUnknownContent(t *testing.T) {
+	withMockedDeps(t,
+		func(_, _, _ string) string { return "" },
+		func(_, _, _ string) bool { return false },
+	)
+	content := "-- INSERT --\nsome unrecognized stuff"
+	st, isCC := detectStatusWithHooksForSession(content, "clux", "0", "0")
+	if st != session.StatusUnknown {
+		t.Errorf("expected StatusUnknown, got %v", st)
+	}
+	if !isCC {
+		t.Error("expected isClaudeCode=true")
+	}
+}

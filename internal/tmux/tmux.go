@@ -661,6 +661,12 @@ func getClaudeStatusForSession(sessionName, windowIndex, paneIndex string) strin
 	return tmuxDisplayOption(sessionName, windowIndex, paneIndex, "#{@claude-status}")
 }
 
+// Package-level function variables for dependency injection in tests.
+var (
+	getClaudeStatusFn    = getClaudeStatusForSession
+	hasActiveChildrenFn  = hasActiveChildrenForSession
+)
+
 // parseClaudeStatus converts a @claude-status string to a session.Status.
 // Returns the status and true if the string was recognized, or StatusUnknown and false otherwise.
 func parseClaudeStatus(s string) (session.Status, bool) {
@@ -756,7 +762,7 @@ func detectStatusWithHooksForSession(content, sessionName, windowIndex, paneInde
 	// Tier 1: Check @claude-status hook.
 	var tier1Status session.Status
 	var tier1Valid bool
-	if cs := getClaudeStatusForSession(sessionName, windowIndex, paneIndex); cs != "" {
+	if cs := getClaudeStatusFn(sessionName, windowIndex, paneIndex); cs != "" {
 		if st, ok := parseClaudeStatus(cs); ok {
 			tier1Status = st
 			tier1Valid = true
@@ -778,7 +784,7 @@ func detectStatusWithHooksForSession(content, sessionName, windowIndex, paneInde
 	}
 
 	// Use process tree to detect active tool execution.
-	if hasActiveChildrenForSession(sessionName, windowIndex, paneIndex) {
+	if hasActiveChildrenFn(sessionName, windowIndex, paneIndex) {
 		debugLog(fmt.Sprintf("%s tier2=hasChildren -> final=working", label))
 		return session.StatusWorking, true
 	}
