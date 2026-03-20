@@ -408,3 +408,130 @@ func TestScanPanes_InvalidWindowIndex(t *testing.T) {
 		t.Error("expected nil for invalid window index")
 	}
 }
+
+// --- isSeparatorLine ---
+
+func TestIsSeparatorLine(t *testing.T) {
+	tests := []struct {
+		name string
+		line string
+		want bool
+	}{
+		{"all box-drawing chars", "────────────", true},
+		{"single box-drawing char", "─", true},
+		{"empty string", "", false},
+		{"mixed chars", "─a─", false},
+		{"regular dashes", "------------", false},
+		{"spaces", "   ", false},
+		{"box-drawing with trailing space", "────── ", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := isSeparatorLine(tt.line)
+			if got != tt.want {
+				t.Errorf("isSeparatorLine(%q) = %v, want %v", tt.line, got, tt.want)
+			}
+		})
+	}
+}
+
+// --- validatePaneTarget ---
+
+func TestValidatePaneTarget(t *testing.T) {
+	tests := []struct {
+		name        string
+		windowIndex string
+		paneIndex   string
+		wantErr     bool
+	}{
+		{"both valid", "0", "1", false},
+		{"invalid windowIndex", "abc", "0", true},
+		{"invalid paneIndex", "0", "abc", true},
+		{"both invalid", "abc", "xyz", true},
+		{"empty windowIndex", "", "0", true},
+		{"empty paneIndex", "0", "", true},
+		{"both empty", "", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validatePaneTarget(tt.windowIndex, tt.paneIndex)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("validatePaneTarget(%q, %q) error = %v, wantErr %v", tt.windowIndex, tt.paneIndex, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// --- groupedSessionName ---
+
+func TestGroupedSessionName(t *testing.T) {
+	name := groupedSessionName()
+	if !strings.HasPrefix(name, "clux-") {
+		t.Errorf("groupedSessionName() = %q, want prefix 'clux-'", name)
+	}
+	// Verify the suffix is a numeric timestamp.
+	suffix := strings.TrimPrefix(name, "clux-")
+	if suffix == "" {
+		t.Error("groupedSessionName() has empty suffix")
+	}
+	for _, r := range suffix {
+		if r < '0' || r > '9' {
+			t.Errorf("groupedSessionName() suffix %q contains non-digit %q", suffix, string(r))
+			break
+		}
+	}
+}
+
+// --- SendKeys validation ---
+
+func TestSendKeys_InvalidIndex(t *testing.T) {
+	if err := SendKeys("sess", "abc", "0", "keys"); err == nil {
+		t.Error("expected error for invalid windowIndex")
+	}
+	if err := SendKeys("sess", "0", "abc", "keys"); err == nil {
+		t.Error("expected error for invalid paneIndex")
+	}
+}
+
+// --- SendKeysLiteral validation ---
+
+func TestSendKeysLiteral_InvalidIndex(t *testing.T) {
+	if err := SendKeysLiteral("sess", "abc", "0", "text"); err == nil {
+		t.Error("expected error for invalid windowIndex")
+	}
+	if err := SendKeysLiteral("sess", "0", "abc", "text"); err == nil {
+		t.Error("expected error for invalid paneIndex")
+	}
+}
+
+// --- SwitchToWindow validation ---
+
+func TestSwitchToWindow_InvalidWindowIndex(t *testing.T) {
+	err := SwitchToWindow("sess", "abc", "0")
+	if err == nil {
+		t.Error("expected error for invalid window index")
+	}
+}
+
+func TestSwitchToWindow_InvalidPaneIndex(t *testing.T) {
+	err := SwitchToWindow("sess", "0", "abc")
+	if err == nil {
+		t.Error("expected error for invalid pane index")
+	}
+}
+
+// --- CapturePaneForSession validation ---
+
+func TestCapturePaneForSession_InvalidWindowIndex(t *testing.T) {
+	_, err := CapturePaneForSession("sess", "abc", "0")
+	if err == nil {
+		t.Error("expected error for invalid window index")
+	}
+}
+
+func TestCapturePaneForSession_InvalidPaneIndex(t *testing.T) {
+	_, err := CapturePaneForSession("sess", "0", "abc")
+	if err == nil {
+		t.Error("expected error for invalid pane index")
+	}
+}
