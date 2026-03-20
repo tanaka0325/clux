@@ -53,15 +53,10 @@ type windowInfo struct {
 	dir       string
 }
 
-// ListWindows returns all panes in the clux session that are running Claude Code, with their status.
-// Pane captures are run concurrently to minimize latency.
-func ListWindows() ([]session.Session, error) {
-	out, err := exec.Command("tmux", "list-panes", "-s", "-t", SessionName, "-F", "#{window_index}\t#{pane_index}\t#{window_name}\t#{pane_current_path}").Output()
-	if err != nil {
-		return nil, fmt.Errorf("listing panes: %w", err)
-	}
-
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+// parseListPanesOutput parses the tab-separated output of tmux list-panes
+// with format "#{window_index}\t#{pane_index}\t#{window_name}\t#{pane_current_path}".
+func parseListPanesOutput(output string) []windowInfo {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
 	var windows []windowInfo
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
@@ -82,6 +77,18 @@ func ListWindows() ([]session.Session, error) {
 		}
 		windows = append(windows, windowInfo{index: idx, paneIndex: paneIdx, name: parts[2], dir: parts[3]})
 	}
+	return windows
+}
+
+// ListWindows returns all panes in the clux session that are running Claude Code, with their status.
+// Pane captures are run concurrently to minimize latency.
+func ListWindows() ([]session.Session, error) {
+	out, err := exec.Command("tmux", "list-panes", "-s", "-t", SessionName, "-F", "#{window_index}\t#{pane_index}\t#{window_name}\t#{pane_current_path}").Output()
+	if err != nil {
+		return nil, fmt.Errorf("listing panes: %w", err)
+	}
+
+	windows := parseListPanesOutput(string(out))
 
 	if len(windows) == 0 {
 		return nil, nil
@@ -156,21 +163,10 @@ func ListExternalWindows(externals []config.ExternalSession) []session.Session {
 	return sessions
 }
 
-// ScanPanes checks all panes in a specific session:window and returns Sessions for those containing Claude Code.
-// Returns an empty slice if the window doesn't exist or no panes contain Claude Code.
-func ScanPanes(sessionName, windowIndex string) []session.Session {
-	if sessionName == "" {
-		return nil
-	}
-	if !validWindowIndex.MatchString(windowIndex) {
-		return nil
-	}
-	// Get pane metadata via list-panes for this window.
-	out, err := exec.Command("tmux", "list-panes", "-t", sessionName+":"+windowIndex, "-F", "#{pane_index}\t#{window_name}\t#{pane_current_path}").Output()
-	if err != nil {
-		return nil
-	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+// parseScanPanesOutput parses the tab-separated output of tmux list-panes for a single window
+// with format "#{pane_index}\t#{window_name}\t#{pane_current_path}".
+func parseScanPanesOutput(output, windowIndex string) []windowInfo {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
 	var panes []windowInfo
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
@@ -187,6 +183,24 @@ func ScanPanes(sessionName, windowIndex string) []session.Session {
 		}
 		panes = append(panes, windowInfo{index: windowIndex, paneIndex: paneIdx, name: parts[1], dir: parts[2]})
 	}
+	return panes
+}
+
+// ScanPanes checks all panes in a specific session:window and returns Sessions for those containing Claude Code.
+// Returns an empty slice if the window doesn't exist or no panes contain Claude Code.
+func ScanPanes(sessionName, windowIndex string) []session.Session {
+	if sessionName == "" {
+		return nil
+	}
+	if !validWindowIndex.MatchString(windowIndex) {
+		return nil
+	}
+	// Get pane metadata via list-panes for this window.
+	out, err := exec.Command("tmux", "list-panes", "-t", sessionName+":"+windowIndex, "-F", "#{pane_index}\t#{window_name}\t#{pane_current_path}").Output()
+	if err != nil {
+		return nil
+	}
+	panes := parseScanPanesOutput(string(out), windowIndex)
 	if len(panes) == 0 {
 		return nil
 	}
@@ -253,14 +267,11 @@ type ExternalWindowInfo struct {
 	Dir         string // pane_current_path
 }
 
-// ListAllWindows returns all windows across all tmux sessions, excluding the clux session.
-func ListAllWindows() ([]ExternalWindowInfo, error) {
-	out, err := exec.Command("tmux", "list-windows", "-a", "-F", "#{session_name}\t#{window_index}\t#{window_name}\t#{pane_current_path}").Output()
-	if err != nil {
-		return nil, fmt.Errorf("listing all windows: %w", err)
-	}
-
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+// parseListAllWindowsOutput parses the tab-separated output of tmux list-windows -a
+// with format "#{session_name}\t#{window_index}\t#{window_name}\t#{pane_current_path}".
+// Windows belonging to the clux session are excluded.
+func parseListAllWindowsOutput(output string) []ExternalWindowInfo {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
 	var windows []ExternalWindowInfo
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
@@ -286,8 +297,16 @@ func ListAllWindows() ([]ExternalWindowInfo, error) {
 			Dir:         parts[3],
 		})
 	}
+	return windows
+}
 
-	return windows, nil
+// ListAllWindows returns all windows across all tmux sessions, excluding the clux session.
+func ListAllWindows() ([]ExternalWindowInfo, error) {
+	out, err := exec.Command("tmux", "list-windows", "-a", "-F", "#{session_name}\t#{window_index}\t#{window_name}\t#{pane_current_path}").Output()
+	if err != nil {
+		return nil, fmt.Errorf("listing all windows: %w", err)
+	}
+	return parseListAllWindowsOutput(string(out)), nil
 }
 
 // groupedSessionName returns a unique name for a short-lived grouped session.
@@ -443,6 +462,19 @@ func ValidateDir(dir string) error {
 	return nil
 }
 
+// deduplicateWindowName returns a unique name by appending -2, -3, etc. if base already exists in nameSet.
+func deduplicateWindowName(base string, nameSet map[string]bool) string {
+	if !nameSet[base] {
+		return base
+	}
+	for i := 2; ; i++ {
+		candidate := fmt.Sprintf("%s-%d", base, i)
+		if !nameSet[candidate] {
+			return candidate
+		}
+	}
+}
+
 // GenerateWindowName creates a unique window name based on the directory basename.
 // Appends -2, -3, etc. if the name already exists.
 func GenerateWindowName(dir string) string {
@@ -456,15 +488,7 @@ func GenerateWindowName(dir string) string {
 	for _, n := range existing {
 		nameSet[strings.TrimSpace(n)] = true
 	}
-	if !nameSet[base] {
-		return base
-	}
-	for i := 2; ; i++ {
-		candidate := fmt.Sprintf("%s-%d", base, i)
-		if !nameSet[candidate] {
-			return candidate
-		}
-	}
+	return deduplicateWindowName(base, nameSet)
 }
 
 // sanitizeWindowName removes characters that could interfere with tmux target parsing.

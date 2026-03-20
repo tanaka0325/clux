@@ -535,3 +535,232 @@ func TestCapturePaneForSession_InvalidPaneIndex(t *testing.T) {
 		t.Error("expected error for invalid pane index")
 	}
 }
+
+// --- parseListPanesOutput ---
+
+func TestParseListPanesOutput(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+		want   int // expected count
+	}{
+		{
+			"normal output",
+			"0\t0\teditor\t/home/user\n1\t0\tshell\t/tmp\n",
+			2,
+		},
+		{
+			"with multiple panes",
+			"0\t0\teditor\t/home\n0\t1\teditor\t/home\n1\t0\tshell\t/tmp\n",
+			3,
+		},
+		{
+			"empty output",
+			"",
+			0,
+		},
+		{
+			"malformed line skipped",
+			"0\t0\teditor\t/home\nbadline\n1\t0\tshell\t/tmp\n",
+			2,
+		},
+		{
+			"invalid window index skipped",
+			"abc\t0\teditor\t/home\n1\t0\tshell\t/tmp\n",
+			1,
+		},
+		{
+			"invalid pane index skipped",
+			"0\tabc\teditor\t/home\n1\t0\tshell\t/tmp\n",
+			1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := parseListPanesOutput(tt.output)
+			if len(got) != tt.want {
+				t.Errorf("parseListPanesOutput() returned %d items, want %d", len(got), tt.want)
+			}
+		})
+	}
+}
+
+func TestParseListPanesOutput_FieldValues(t *testing.T) {
+	output := "3\t1\tmy-window\t/home/user/project\n"
+	got := parseListPanesOutput(output)
+	if len(got) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(got))
+	}
+	w := got[0]
+	if w.index != "3" {
+		t.Errorf("index = %q, want %q", w.index, "3")
+	}
+	if w.paneIndex != "1" {
+		t.Errorf("paneIndex = %q, want %q", w.paneIndex, "1")
+	}
+	if w.name != "my-window" {
+		t.Errorf("name = %q, want %q", w.name, "my-window")
+	}
+	if w.dir != "/home/user/project" {
+		t.Errorf("dir = %q, want %q", w.dir, "/home/user/project")
+	}
+}
+
+// --- parseScanPanesOutput ---
+
+func TestParseScanPanesOutput(t *testing.T) {
+	tests := []struct {
+		name        string
+		output      string
+		windowIndex string
+		want        int
+	}{
+		{
+			"normal output",
+			"0\teditor\t/home\n1\tshell\t/tmp\n",
+			"5",
+			2,
+		},
+		{
+			"empty output",
+			"",
+			"0",
+			0,
+		},
+		{
+			"invalid pane index skipped",
+			"abc\teditor\t/home\n0\tshell\t/tmp\n",
+			"0",
+			1,
+		},
+		{
+			"malformed line skipped",
+			"0\teditor\n1\tshell\t/tmp\n",
+			"0",
+			1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := parseScanPanesOutput(tt.output, tt.windowIndex)
+			if len(got) != tt.want {
+				t.Errorf("parseScanPanesOutput() returned %d items, want %d", len(got), tt.want)
+			}
+			// All results should have the provided windowIndex
+			for _, w := range got {
+				if w.index != tt.windowIndex {
+					t.Errorf("windowIndex = %q, want %q", w.index, tt.windowIndex)
+				}
+			}
+		})
+	}
+}
+
+// --- parseListAllWindowsOutput ---
+
+func TestParseListAllWindowsOutput(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+		want   int
+	}{
+		{
+			"normal output excludes clux session",
+			"main\t0\teditor\t/home\nclux\t1\tshell\t/tmp\nwork\t2\tdev\t/src\n",
+			2,
+		},
+		{
+			"empty output",
+			"",
+			0,
+		},
+		{
+			"only clux session",
+			"clux\t0\teditor\t/home\nclux\t1\tshell\t/tmp\n",
+			0,
+		},
+		{
+			"invalid window index skipped",
+			"main\tabc\teditor\t/home\nmain\t1\tshell\t/tmp\n",
+			1,
+		},
+		{
+			"malformed line skipped",
+			"main\t0\n1\tshell\t/tmp\n",
+			0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := parseListAllWindowsOutput(tt.output)
+			if len(got) != tt.want {
+				t.Errorf("parseListAllWindowsOutput() returned %d items, want %d", len(got), tt.want)
+			}
+		})
+	}
+}
+
+func TestParseListAllWindowsOutput_FieldValues(t *testing.T) {
+	output := "dev-session\t3\tmy-editor\t/home/user/code\n"
+	got := parseListAllWindowsOutput(output)
+	if len(got) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(got))
+	}
+	w := got[0]
+	if w.Session != "dev-session" {
+		t.Errorf("Session = %q, want %q", w.Session, "dev-session")
+	}
+	if w.WindowIndex != "3" {
+		t.Errorf("WindowIndex = %q, want %q", w.WindowIndex, "3")
+	}
+	if w.WindowName != "my-editor" {
+		t.Errorf("WindowName = %q, want %q", w.WindowName, "my-editor")
+	}
+	if w.Dir != "/home/user/code" {
+		t.Errorf("Dir = %q, want %q", w.Dir, "/home/user/code")
+	}
+}
+
+// --- deduplicateWindowName ---
+
+func TestDeduplicateWindowName(t *testing.T) {
+	tests := []struct {
+		name    string
+		base    string
+		nameSet map[string]bool
+		want    string
+	}{
+		{
+			"no conflict",
+			"myrepo",
+			map[string]bool{"other": true},
+			"myrepo",
+		},
+		{
+			"one conflict",
+			"myrepo",
+			map[string]bool{"myrepo": true},
+			"myrepo-2",
+		},
+		{
+			"two conflicts",
+			"myrepo",
+			map[string]bool{"myrepo": true, "myrepo-2": true},
+			"myrepo-3",
+		},
+		{
+			"empty nameSet",
+			"myrepo",
+			map[string]bool{},
+			"myrepo",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := deduplicateWindowName(tt.base, tt.nameSet)
+			if got != tt.want {
+				t.Errorf("deduplicateWindowName(%q, ...) = %q, want %q", tt.base, got, tt.want)
+			}
+		})
+	}
+}
