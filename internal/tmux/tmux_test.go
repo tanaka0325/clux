@@ -356,7 +356,7 @@ func TestDetectStatus(t *testing.T) {
 			wantIsClaudeCode: true,
 		},
 		{
-			name:           "Esc to cancel with working indicator is Working not Waiting",
+			name:           "Esc to cancel excluded from isWaiting so working indicator wins",
 			content:        "-- INSERT --\n⏺ running task\nEsc to cancel\n",
 			wantStatus:     session.StatusWorking,
 			wantIsClaudeCode: true,
@@ -695,7 +695,12 @@ func TestParseListAllWindowsOutput(t *testing.T) {
 			1,
 		},
 		{
-			"malformed line skipped",
+			"valid line with malformed line",
+			"main\t0\teditor\t/home\nwork\t1\tshell\t/tmp\n",
+			2,
+		},
+		{
+			"all malformed lines skipped",
 			"main\t0\n1\tshell\t/tmp\n",
 			0,
 		},
@@ -821,8 +826,8 @@ func TestDetectStatusWithHooks_Tier1WaitingReturnsImmediately(t *testing.T) {
 	}
 }
 
-func TestDetectStatusWithHooks_Tier1WorkingFallsThrough(t *testing.T) {
-	// Tier1 says "working" but tier3 content shows idle → should override to idle
+func TestDetectStatusWithHooks_Tier1WorkingOverriddenByTier3Idle(t *testing.T) {
+	// Tier1 says "working" but tier3 content shows idle → tier3 overrides to idle
 	withMockedDeps(t,
 		func(_, _, _ string) string { return "working" },
 		func(_, _, _ string) bool { return false },
