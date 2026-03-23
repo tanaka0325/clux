@@ -122,6 +122,9 @@ type Model struct {
 	broadcastPromptInput textinput.Model    // prompt text input
 	broadcastTargets     []broadcastTarget  // resolved targets after selection
 	broadcastErrors      []string           // dir validation errors collected during resolution
+
+	// Config loading
+	configErr error // non-nil if config file failed to load (app uses defaults)
 }
 
 // New creates and returns an initialized Model.
@@ -150,7 +153,7 @@ func New() Model {
 	bpi.Placeholder = "Prompt or skill to broadcast..."
 	bpi.CharLimit = 512
 
-	cfg, _ := config.Load()
+	cfg, configErr := config.Load()
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
@@ -164,6 +167,7 @@ func New() Model {
 		broadcastInput:       bci,
 		broadcastPromptInput: bpi,
 		cfg:                  cfg,
+		configErr:            configErr,
 		previewEnabled:       cfg.PreviewDefault,
 		groupEnabled:         cfg.GroupDefault,
 		prevStatuses:         make(map[string]session.Status),
@@ -1479,6 +1483,7 @@ var (
 	styleSelected = lipgloss.NewStyle().Reverse(true)
 	styleHelpBar  = lipgloss.NewStyle().Faint(true)
 	styleError    = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
+	styleWarning  = lipgloss.NewStyle().Foreground(lipgloss.Color("3")) // yellow
 	styleDir      = lipgloss.NewStyle().Faint(true)
 	stylePreview     = lipgloss.NewStyle().Faint(true)
 	styleGroupHeader = lipgloss.NewStyle().Faint(true).Bold(true)
@@ -1874,6 +1879,11 @@ func (m Model) View() tea.View {
 
 	if m.err != nil {
 		leftBuf.WriteString(styleError.Render("Error: " + m.err.Error()))
+		leftBuf.WriteString("\n\n")
+	}
+
+	if m.configErr != nil {
+		leftBuf.WriteString(styleWarning.Render("Warning: config load failed: " + m.configErr.Error() + " (using defaults)"))
 		leftBuf.WriteString("\n\n")
 	}
 
