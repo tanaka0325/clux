@@ -1483,13 +1483,13 @@ var (
 	styleSelected = lipgloss.NewStyle().Reverse(true)
 	styleHelpBar  = lipgloss.NewStyle().Faint(true)
 	styleError    = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
-	styleWarning  = lipgloss.NewStyle().Foreground(lipgloss.Color("3")) // yellow
 	styleDir      = lipgloss.NewStyle().Faint(true)
 	stylePreview     = lipgloss.NewStyle().Faint(true)
 	styleGroupHeader = lipgloss.NewStyle().Faint(true).Bold(true)
 
 	styleWorking = lipgloss.NewStyle().Foreground(lipgloss.Color("2")) // green
 	styleWaiting = lipgloss.NewStyle().Foreground(lipgloss.Color("3")) // yellow
+	styleWarning = styleWaiting
 	styleIdle    = lipgloss.NewStyle().Foreground(lipgloss.Color("8")) // gray
 	styleUnknown = lipgloss.NewStyle().Foreground(lipgloss.Color("5")) // magenta
 
@@ -2158,6 +2158,11 @@ func (m Model) viewDashboard(b *strings.Builder) string {
 	}
 	b.WriteString(styleHeader.Render(header))
 	b.WriteString("\n\n")
+
+	if m.configErr != nil {
+		b.WriteString(styleWarning.Render("Warning: config load failed: " + m.configErr.Error() + " (using defaults)"))
+		b.WriteString("\n\n")
+	}
 
 	if pageItems == 0 {
 		b.WriteString("No sessions to display.\n")
