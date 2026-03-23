@@ -287,22 +287,18 @@ func fetchDashboardPreviews(sessions []session.Session) tea.Cmd {
 const ghqCmdTimeout = 5 * time.Second
 
 // ghqCommand creates an exec.Cmd for a ghq subcommand with a timeout context.
-func ghqCommand(args ...string) *exec.Cmd {
+// The returned CancelFunc must be called by the caller to release context resources.
+func ghqCommand(args ...string) (*exec.Cmd, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(context.Background(), ghqCmdTimeout)
 	cmd := exec.CommandContext(ctx, "ghq", args...)
-	cmd.Cancel = func() error {
-		cancel()
-		if cmd.Process != nil {
-			return cmd.Process.Kill()
-		}
-		return nil
-	}
 	cmd.WaitDelay = ghqCmdTimeout
-	return cmd
+	return cmd, cancel
 }
 
 func listGhqDirs() ([]string, error) {
-	out, err := ghqCommand( "list", "-p").Output()
+	cmd, cancel := ghqCommand("list", "-p")
+	out, err := cmd.Output()
+	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("ghq list: %w", err)
 	}
@@ -498,7 +494,9 @@ type indexedSession struct {
 }
 
 func fetchGhqRoot() tea.Msg {
-	out, err := ghqCommand( "root").Output()
+	cmd, cancel := ghqCommand("root")
+	out, err := cmd.Output()
+	cancel()
 	if err != nil {
 		return ghqRootMsg("")
 	}
