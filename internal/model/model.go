@@ -292,8 +292,12 @@ func ghqCommand(args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "ghq", args...)
 	cmd.Cancel = func() error {
 		cancel()
-		return cmd.Process.Kill()
+		if cmd.Process != nil {
+			return cmd.Process.Kill()
+		}
+		return nil
 	}
+	cmd.WaitDelay = ghqCmdTimeout
 	return cmd
 }
 

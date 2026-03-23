@@ -36,15 +36,19 @@ const (
 )
 
 // commandWithTimeout creates an exec.Cmd with a timeout context.
-// The cancel function is deferred via cmd.Cancel so it is called when the
-// process exits or the context deadline is reached.
+// The cancel function is called via cmd.Cancel on timeout, and WaitDelay
+// ensures cleanup after Wait returns on the happy path.
 func commandWithTimeout(timeout time.Duration, name string, args ...string) *exec.Cmd {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Cancel = func() error {
 		cancel()
-		return cmd.Process.Kill()
+		if cmd.Process != nil {
+			return cmd.Process.Kill()
+		}
+		return nil
 	}
+	cmd.WaitDelay = timeout
 	return cmd
 }
 
