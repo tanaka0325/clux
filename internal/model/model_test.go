@@ -1910,6 +1910,80 @@ func TestDashboard_ViewShowsPageIndicator(t *testing.T) {
 	}
 }
 
+func TestDashboard_CtrlU_ScrollsPreviewUp(t *testing.T) {
+	sessions := []session.Session{
+		{Name: "s0", Status: session.StatusIdle, WindowIndex: "0"},
+		{Name: "s1", Status: session.StatusIdle, WindowIndex: "1"},
+	}
+	m := testModel(sessions)
+	m.mode = ModeDashboard
+	m.width = 80
+	m.height = 20
+	m.dashCursor = 0
+
+	result, _ := m.updateDashboard(tea.KeyPressMsg{Mod: tea.ModCtrl, Code: 'u'})
+	rm := result.(Model)
+	if rm.previewScrollOffset <= 0 {
+		t.Errorf("expected previewScrollOffset > 0 after ctrl+u, got %d", rm.previewScrollOffset)
+	}
+}
+
+func TestDashboard_CtrlD_ScrollsPreviewDown(t *testing.T) {
+	sessions := []session.Session{
+		{Name: "s0", Status: session.StatusIdle, WindowIndex: "0"},
+		{Name: "s1", Status: session.StatusIdle, WindowIndex: "1"},
+	}
+	m := testModel(sessions)
+	m.mode = ModeDashboard
+	m.width = 80
+	m.height = 20
+	m.dashCursor = 0
+	m.previewScrollOffset = 10
+
+	result, _ := m.updateDashboard(tea.KeyPressMsg{Mod: tea.ModCtrl, Code: 'd'})
+	rm := result.(Model)
+	if rm.previewScrollOffset >= 10 {
+		t.Errorf("expected previewScrollOffset < 10 after ctrl+d, got %d", rm.previewScrollOffset)
+	}
+}
+
+func TestDashboard_CtrlD_ClampsToZero(t *testing.T) {
+	sessions := []session.Session{
+		{Name: "s0", Status: session.StatusIdle, WindowIndex: "0"},
+	}
+	m := testModel(sessions)
+	m.mode = ModeDashboard
+	m.width = 80
+	m.height = 20
+	m.dashCursor = 0
+	m.previewScrollOffset = 1
+
+	result, _ := m.updateDashboard(tea.KeyPressMsg{Mod: tea.ModCtrl, Code: 'd'})
+	rm := result.(Model)
+	if rm.previewScrollOffset != 0 {
+		t.Errorf("expected previewScrollOffset=0 after ctrl+d clamp, got %d", rm.previewScrollOffset)
+	}
+}
+
+func TestDashboard_CursorMove_ResetsScrollOffset(t *testing.T) {
+	sessions := []session.Session{
+		{Name: "s0", Status: session.StatusIdle, WindowIndex: "0"},
+		{Name: "s1", Status: session.StatusIdle, WindowIndex: "1"},
+	}
+	m := testModel(sessions)
+	m.mode = ModeDashboard
+	m.width = 160 // wide enough for 2 columns
+	m.height = 20
+	m.dashCursor = 0
+	m.previewScrollOffset = 10
+
+	result, _ := m.updateDashboard(tea.KeyPressMsg{Code: 'l', Text: "l"})
+	rm := result.(Model)
+	if rm.previewScrollOffset != 0 {
+		t.Errorf("expected previewScrollOffset=0 after cursor move, got %d", rm.previewScrollOffset)
+	}
+}
+
 // --- Grouping tests ---
 
 func TestListPanelWidth(t *testing.T) {
