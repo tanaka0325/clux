@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"sort"
@@ -283,8 +284,21 @@ func fetchDashboardPreviews(sessions []session.Session) tea.Cmd {
 	}
 }
 
+const ghqCmdTimeout = 5 * time.Second
+
+// ghqCommand creates an exec.Cmd for a ghq subcommand with a timeout context.
+func ghqCommand(args ...string) *exec.Cmd {
+	ctx, cancel := context.WithTimeout(context.Background(), ghqCmdTimeout)
+	cmd := exec.CommandContext(ctx, "ghq", args...)
+	cmd.Cancel = func() error {
+		cancel()
+		return cmd.Process.Kill()
+	}
+	return cmd
+}
+
 func listGhqDirs() ([]string, error) {
-	out, err := exec.Command("ghq", "list", "-p").Output()
+	out, err := ghqCommand( "list", "-p").Output()
 	if err != nil {
 		return nil, fmt.Errorf("ghq list: %w", err)
 	}
@@ -480,7 +494,7 @@ type indexedSession struct {
 }
 
 func fetchGhqRoot() tea.Msg {
-	out, err := exec.Command("ghq", "root").Output()
+	out, err := ghqCommand( "root").Output()
 	if err != nil {
 		return ghqRootMsg("")
 	}
