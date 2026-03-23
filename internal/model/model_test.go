@@ -547,6 +547,21 @@ func TestView_NoConfigErrorWarningWhenNil(t *testing.T) {
 	}
 }
 
+func TestView_ModeDashboard_ConfigErrorWarning(t *testing.T) {
+	m := testModel(testSessions)
+	m.mode = ModeDashboard
+	m.width = 120
+	m.height = 40
+	m.configErr = fmt.Errorf("bad config")
+	view := m.View().Content
+	if !strings.Contains(view, "config load failed") {
+		t.Error("expected dashboard view to contain config error warning")
+	}
+	if !strings.Contains(view, "bad config") {
+		t.Error("expected dashboard view to contain the error message")
+	}
+}
+
 func TestView_ModeConfirmKill(t *testing.T) {
 	m := testModel(testSessions)
 	m.mode = ModeConfirmKill
