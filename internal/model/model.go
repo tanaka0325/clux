@@ -2360,7 +2360,7 @@ func (m Model) viewDashboard(b *strings.Builder) string {
 		if m.dashPageOffset+m.dashCursor < len(m.filtered) {
 			targetName = m.filtered[m.dashPageOffset+m.dashCursor].DisplayName()
 		}
-		b.WriteString(fmt.Sprintf(" Send to [%s]: %s  (Enter:send  Esc:cancel)", targetName, m.dashboardPromptInput.View()))
+		fmt.Fprintf(b, " Send to [%s]: %s  (Enter:send  Esc:cancel)", targetName, m.dashboardPromptInput.View())
 	} else {
 		b.WriteString(styleHelpBar.Render("↵:attach  i:send  K:kill  n:new  /:filter  b:broadcast  ctrl+u/d:scroll  [:prev ]:next  hjkl/↑↓←→:navigate  Esc/d:back  q:quit"))
 	}
