@@ -567,16 +567,28 @@ func TestDetect_HashStable_NoWaiting_NoChildren_Idle(t *testing.T) {
 	assert(t, st == session.StatusIdle, "expected Idle, got %v", st)
 }
 
-// Hook says "waiting" -> Waiting immediately
-func TestDetect_HookWaiting_Immediate(t *testing.T) {
+// Hook says "waiting", hash stable, no active children -> Waiting
+func TestDetect_HookWaiting_HashStable_NoChildren(t *testing.T) {
 	withMockedDeps(t,
 		func(_, _, _ string) string { return "waiting" },
-		func(_, _, _ string) bool { t.Error("should not be called"); return false },
-		func(_ string, _ string) bool { t.Error("should not be called"); return false },
+		func(_, _, _ string) bool { return false },
+		func(_ string, _ string) bool { return false },
 	)
 	content := "-- INSERT --\nsome output"
 	st := detectStatusWithHooksForSession(content, "clux", "0", "0")
 	assert(t, st == session.StatusWaiting, "expected Waiting, got %v", st)
+}
+
+// Hook says "waiting" but active children exist -> Working (agents running)
+func TestDetect_HookWaiting_ActiveChildren_Working(t *testing.T) {
+	withMockedDeps(t,
+		func(_, _, _ string) string { return "waiting" },
+		func(_, _, _ string) bool { return true },
+		func(_ string, _ string) bool { return false },
+	)
+	content := "-- INSERT --\nsome output"
+	st := detectStatusWithHooksForSession(content, "clux", "0", "0")
+	assert(t, st == session.StatusWorking, "expected Working (active children override hook waiting), got %v", st)
 }
 
 // Hook says "idle" -> ignored, hash takes priority

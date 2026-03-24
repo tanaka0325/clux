@@ -1171,14 +1171,6 @@ func debugLog(msg string) {
 func detectStatusWithHooksForSession(content, sessionName, windowIndex, paneIndex string) session.Status {
 	key := paneKey(sessionName, windowIndex, paneIndex)
 
-	// @claude-status hook — only trust "waiting" immediately.
-	if cs := getClaudeStatusFn(sessionName, windowIndex, paneIndex); cs != "" {
-		if st, ok := parseClaudeStatus(cs); ok && st == session.StatusWaiting {
-			debugLogf("[%s] hook=waiting -> final=waiting", key)
-			return session.StatusWaiting
-		}
-	}
-
 	// Primary signal: content hash comparison.
 	if contentChangedFn(key, content) {
 		debugLogf("[%s] hash=changed -> final=working", key)
@@ -1186,17 +1178,27 @@ func detectStatusWithHooksForSession(content, sessionName, windowIndex, paneInde
 	}
 	debugLogf("[%s] hash=stable", key)
 
-	// Hash stable — determine Waiting vs Idle.
+	// Hash stable — process tree check takes priority over hook/pattern.
+	// Background agents (grandchild processes) mean Working even if the
+	// hook reports "waiting" (INSERT prompt visible).
+	if hasActiveChildrenFn(sessionName, windowIndex, paneIndex) {
+		debugLogf("[%s] proctree=active -> final=working", key)
+		return session.StatusWorking
+	}
+
+	// @claude-status hook — trust "waiting" only after ruling out active children.
+	if cs := getClaudeStatusFn(sessionName, windowIndex, paneIndex); cs != "" {
+		if st, ok := parseClaudeStatus(cs); ok && st == session.StatusWaiting {
+			debugLogf("[%s] hook=waiting -> final=waiting", key)
+			return session.StatusWaiting
+		}
+	}
+
+	// Hash stable — determine Waiting vs Idle via pattern matching.
 	bottom := bottomContent(content, bottomScanLines)
 	if isWaiting(bottom) {
 		debugLogf("[%s] pattern=waiting -> final=waiting", key)
 		return session.StatusWaiting
-	}
-
-	// Safety net: process tree check for active tool execution.
-	if hasActiveChildrenFn(sessionName, windowIndex, paneIndex) {
-		debugLogf("[%s] proctree=active -> final=working", key)
-		return session.StatusWorking
 	}
 
 	debugLogf("[%s] -> final=idle", key)
