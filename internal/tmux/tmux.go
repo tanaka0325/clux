@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tanaka0325/clux/internal/session"
 )
@@ -1180,11 +1181,11 @@ func detectStatusWithHooksForSession(content, sessionName, windowIndex, paneInde
 
 	bottom := bottomContent(content, bottomScanLines)
 
-	// Background agent detection via pane content. Agents run inside the
-	// Claude Code process (no grandchild), so the process tree cannot see
-	// them. The status bar / body text "local agent" is the only signal.
-	if hasBackgroundAgent(bottom) {
-		debugLogf("[%s] pattern=local_agent -> final=working", key)
+	// Active-work detection via pane content patterns. Catches background
+	// agents (which run inside the Claude Code process without grandchild
+	// processes) and spinner-based activity indicators.
+	if isWorking(bottom) {
+		debugLogf("[%s] pattern=working -> final=working", key)
 		return session.StatusWorking
 	}
 
@@ -1212,11 +1213,61 @@ func detectStatusWithHooksForSession(content, sessionName, windowIndex, paneInde
 	return session.StatusIdle
 }
 
-// hasBackgroundAgent returns true when the pane content indicates that a
-// background agent is running. Agents execute inside the Claude Code process
-// and do not spawn grandchild processes, so the process tree cannot detect them.
-func hasBackgroundAgent(content string) bool {
-	return strings.Contains(content, "local agent")
+// isWorking returns true when the pane content indicates active work.
+// This covers two cases that the process tree cannot detect:
+//  1. Background agents — they run inside the Claude Code process without
+//     spawning grandchild processes.
+//  2. Spinner-based activity — Claude Code shows a spinner character (from
+//     the dingbat/symbol range) followed by a gerund and "…" while working.
+func isWorking(content string) bool {
+	// Background agent indicators (specific strings to avoid false positives
+	// from user output that merely mentions "local agent").
+	agentPatterns := []string{
+		"local agent still running",
+		"local agents still running",
+	}
+	for _, p := range agentPatterns {
+		if strings.Contains(content, p) {
+			return true
+		}
+	}
+
+	// Spinner activity: a line starting with a spinner char, a space, a word
+	// ending in "ing", and an ellipsis "…". Matches output like:
+	//   ✻ Cooking…    ⏺ Reading file…    ◉ Searching…
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		r, _ := utf8.DecodeRuneInString(line)
+		if isSpinnerRune(r) && strings.HasSuffix(line, "…") {
+			return true
+		}
+	}
+
+	return false
+}
+
+// isSpinnerRune returns true for Unicode characters used as spinner/activity
+// indicators in Claude Code's TUI output.
+func isSpinnerRune(r rune) bool {
+	// Dingbats and miscellaneous symbols used by Claude Code spinners.
+	// Ranges: ✱-❋ (U+2731-U+275B), ⏺ (U+23FA), ◉◎◍ (U+25C9-U+25CD),
+	// ● (U+25CF), ✦✧ (U+2726-U+2727).
+	switch {
+	case r >= 0x2720 && r <= 0x2767: // ✠ .. ❧ (dingbats)
+		return true
+	case r == 0x23FA: // ⏺
+		return true
+	case r >= 0x25C9 && r <= 0x25CF: // ◉◊○◌◍◎●
+		return true
+	case r == 0x2726 || r == 0x2727: // ✦✧
+		return true
+	case r == 0x2728: // ✨
+		return true
+	}
+	return false
 }
 
 // isWaiting returns true when the pane appears to be showing a permission prompt.
