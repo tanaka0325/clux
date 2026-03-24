@@ -615,6 +615,18 @@ func TestDetect_BackgroundAgents_Plural_Working(t *testing.T) {
 	assert(t, st == session.StatusWorking, "expected Working (agents plural still running), got %v", st)
 }
 
+// Hash stable + "esc to interrupt" -> Working (tool execution)
+func TestDetect_EscToInterrupt_Working(t *testing.T) {
+	withMockedDeps(t,
+		func(_, _, _ string) string { return "" },
+		func(_, _, _ string) bool { return false },
+		func(_ string, _ string) bool { return false },
+	)
+	content := "some output\n❯ \n  [Opus 4.6 (1M context)]\n  ⏺ Bash(git status) esc to interrupt"
+	st := detectStatusWithHooksForSession(content, "clux", "0", "0")
+	assert(t, st == session.StatusWorking, "expected Working (esc to interrupt), got %v", st)
+}
+
 // Hash stable + spinner activity line -> Working
 func TestDetect_SpinnerActivity_Working(t *testing.T) {
 	withMockedDeps(t,

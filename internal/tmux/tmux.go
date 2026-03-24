@@ -1214,19 +1214,22 @@ func detectStatusWithHooksForSession(content, sessionName, windowIndex, paneInde
 }
 
 // isWorking returns true when the pane content indicates active work.
-// This covers two cases that the process tree cannot detect:
+// This covers cases that the process tree cannot always detect:
 //  1. Background agents — they run inside the Claude Code process without
 //     spawning grandchild processes.
-//  2. Spinner-based activity — Claude Code shows a spinner character (from
-//     the dingbat/symbol range) followed by a gerund and "…" while working.
+//  2. Interrupt prompts — Claude Code shows "esc to interrupt" or
+//     "ctrl+c to interrupt" while actively executing tools.
+//  3. Spinner-based activity — Claude Code shows a spinner character (from
+//     the dingbat/symbol range) followed by "…" while working.
 func isWorking(content string) bool {
-	// Background agent indicators (specific strings to avoid false positives
-	// from user output that merely mentions "local agent").
-	agentPatterns := []string{
+	// Exact-match patterns for active work indicators.
+	patterns := []string{
 		"local agent still running",
 		"local agents still running",
+		"esc to interrupt",
+		"ctrl+c to interrupt",
 	}
-	for _, p := range agentPatterns {
+	for _, p := range patterns {
 		if strings.Contains(content, p) {
 			return true
 		}
