@@ -591,6 +591,30 @@ func TestDetect_HookWaiting_ActiveChildren_Working(t *testing.T) {
 	assert(t, st == session.StatusWorking, "expected Working (active children override hook waiting), got %v", st)
 }
 
+// Hash stable + "local agent" in bottom content -> Working (background agent running)
+func TestDetect_BackgroundAgent_Working(t *testing.T) {
+	withMockedDeps(t,
+		func(_, _, _ string) string { return "" },
+		func(_, _, _ string) bool { return false },
+		func(_ string, _ string) bool { return false },
+	)
+	content := "some output\n✻ Cooked for 36s · 1 local agent still running\n❯ \n  [Opus 4.6 (1M context)]\n  -- INSERT -- 1 local agent"
+	st := detectStatusWithHooksForSession(content, "clux", "0", "0")
+	assert(t, st == session.StatusWorking, "expected Working (background agent detected), got %v", st)
+}
+
+// Hash stable + "local agent" in bottom + hook=waiting -> Working (agent overrides hook)
+func TestDetect_BackgroundAgent_OverridesHookWaiting(t *testing.T) {
+	withMockedDeps(t,
+		func(_, _, _ string) string { return "waiting" },
+		func(_, _, _ string) bool { return false },
+		func(_ string, _ string) bool { return false },
+	)
+	content := "some output\n❯ \n  [Opus 4.6 (1M context)]\n  -- INSERT -- 1 local agent"
+	st := detectStatusWithHooksForSession(content, "clux", "0", "0")
+	assert(t, st == session.StatusWorking, "expected Working (background agent overrides hook waiting), got %v", st)
+}
+
 // Hook says "idle" -> ignored, hash takes priority
 func TestDetect_HookIdle_Ignored_HashChanged(t *testing.T) {
 	withMockedDeps(t,

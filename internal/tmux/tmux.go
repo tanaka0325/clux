@@ -1178,15 +1178,23 @@ func detectStatusWithHooksForSession(content, sessionName, windowIndex, paneInde
 	}
 	debugLogf("[%s] hash=stable", key)
 
-	// Hash stable — process tree check takes priority over hook/pattern.
-	// Background agents (grandchild processes) mean Working even if the
-	// hook reports "waiting" (INSERT prompt visible).
+	bottom := bottomContent(content, bottomScanLines)
+
+	// Background agent detection via pane content. Agents run inside the
+	// Claude Code process (no grandchild), so the process tree cannot see
+	// them. The status bar / body text "local agent" is the only signal.
+	if hasBackgroundAgent(bottom) {
+		debugLogf("[%s] pattern=local_agent -> final=working", key)
+		return session.StatusWorking
+	}
+
+	// Process tree check for active tool execution (grandchild processes).
 	if hasActiveChildrenFn(sessionName, windowIndex, paneIndex) {
 		debugLogf("[%s] proctree=active -> final=working", key)
 		return session.StatusWorking
 	}
 
-	// @claude-status hook — trust "waiting" only after ruling out active children.
+	// @claude-status hook — trust "waiting" only after ruling out active work.
 	if cs := getClaudeStatusFn(sessionName, windowIndex, paneIndex); cs != "" {
 		if st, ok := parseClaudeStatus(cs); ok && st == session.StatusWaiting {
 			debugLogf("[%s] hook=waiting -> final=waiting", key)
@@ -1194,8 +1202,7 @@ func detectStatusWithHooksForSession(content, sessionName, windowIndex, paneInde
 		}
 	}
 
-	// Hash stable — determine Waiting vs Idle via pattern matching.
-	bottom := bottomContent(content, bottomScanLines)
+	// Pattern matching for permission prompts.
 	if isWaiting(bottom) {
 		debugLogf("[%s] pattern=waiting -> final=waiting", key)
 		return session.StatusWaiting
@@ -1203,6 +1210,13 @@ func detectStatusWithHooksForSession(content, sessionName, windowIndex, paneInde
 
 	debugLogf("[%s] -> final=idle", key)
 	return session.StatusIdle
+}
+
+// hasBackgroundAgent returns true when the pane content indicates that a
+// background agent is running. Agents execute inside the Claude Code process
+// and do not spawn grandchild processes, so the process tree cannot detect them.
+func hasBackgroundAgent(content string) bool {
+	return strings.Contains(content, "local agent")
 }
 
 // isWaiting returns true when the pane appears to be showing a permission prompt.
