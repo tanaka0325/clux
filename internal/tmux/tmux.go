@@ -1253,18 +1253,14 @@ func isWorking(content string) bool {
 // indicators in Claude Code's TUI output.
 func isSpinnerRune(r rune) bool {
 	// Dingbats and miscellaneous symbols used by Claude Code spinners.
-	// Ranges: ✱-❋ (U+2731-U+275B), ⏺ (U+23FA), ◉◎◍ (U+25C9-U+25CD),
-	// ● (U+25CF), ✦✧ (U+2726-U+2727).
+	// Ranges: ✠-❧ (U+2720-U+2767, includes ✦✧✨✱✲…❋),
+	// ⏺ (U+23FA), ◉◊○◌◍◎● (U+25C9-U+25CF).
 	switch {
 	case r >= 0x2720 && r <= 0x2767: // ✠ .. ❧ (dingbats)
 		return true
 	case r == 0x23FA: // ⏺
 		return true
 	case r >= 0x25C9 && r <= 0x25CF: // ◉◊○◌◍◎●
-		return true
-	case r == 0x2726 || r == 0x2727: // ✦✧
-		return true
-	case r == 0x2728: // ✨
 		return true
 	}
 	return false
