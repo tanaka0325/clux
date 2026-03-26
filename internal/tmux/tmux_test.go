@@ -192,6 +192,20 @@ func TestKillWindow_InvalidIndex(t *testing.T) {
 	}
 }
 
+func TestKillWindowForSession_EmptySessionName(t *testing.T) {
+	err := KillWindowForSession("", "0")
+	if err == nil {
+		t.Error("expected error for empty session name")
+	}
+}
+
+func TestKillWindowForSession_InvalidIndex(t *testing.T) {
+	err := KillWindowForSession("my-session", "abc")
+	if err == nil {
+		t.Error("expected error for invalid window index")
+	}
+}
+
 func TestSwitchWindow_InvalidPaneIndex(t *testing.T) {
 	err := SwitchWindow("0", "abc")
 	if err == nil {

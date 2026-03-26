@@ -898,6 +898,9 @@ func WindowExists(windowIndex string) bool {
 
 // KillWindowForSession kills a window in the specified tmux session by its window index.
 func KillWindowForSession(sessionName, windowIndex string) error {
+	if sessionName == "" {
+		return fmt.Errorf("empty session name")
+	}
 	if !validWindowIndex.MatchString(windowIndex) {
 		return fmt.Errorf("invalid window index %q", windowIndex)
 	}

@@ -963,7 +963,7 @@ func (m Model) updateConfirmKill(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// clearConfirm resets all confirm-kill fields and returns to ModeList.
+// clearConfirm resets all confirm-kill fields and returns to the mode stored in confirmReturnMode.
 func (m Model) clearConfirm() Model {
 	m.confirmTarget = ""
 	m.confirmWindowIndex = ""
