@@ -235,13 +235,18 @@ func isAncestorOf(ancestorPID, targetPID int, childrenByPID map[int][]int) bool 
 
 // capturePanesConcurrently captures the plain content of all given panes concurrently.
 // Each result corresponds to the pane at the same index in the input slice.
+// A semaphore limits concurrency to 8 goroutines to avoid forking too many
+// external processes at once.
 func capturePanesConcurrently(panes []claudePaneInfo) []captureResult {
 	results := make([]captureResult, len(panes))
+	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	for i, p := range panes {
 		wg.Add(1)
 		go func(i int, sessionName, idx, paneIdx string) {
 			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			content, err := capturePaneContentForSession(sessionName, idx, paneIdx)
 			results[i] = captureResult{content: content, err: err}
 		}(i, p.sessionName, p.windowIndex, p.paneIndex)
@@ -251,8 +256,9 @@ func capturePanesConcurrently(panes []claudePaneInfo) []captureResult {
 }
 
 // detectPaneMetadata detects status, then fetches summary and git branch concurrently.
-func detectPaneMetadata(content, sessionName, windowIndex, paneIndex, dir string) (session.Status, string, string) {
-	status := detectStatusWithHooksForSession(content, sessionName, windowIndex, paneIndex)
+// contentHash is the pre-computed FNV-1a hash of the content.
+func detectPaneMetadata(content string, contentHash uint64, sessionName, windowIndex, paneIndex, dir string) (session.Status, string, string) {
+	status := detectStatusWithHooksForSession(content, contentHash, sessionName, windowIndex, paneIndex)
 	var summary, branch string
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -327,7 +333,7 @@ func getClaudeStatusForSession(sessionName, windowIndex, paneIndex string) strin
 var (
 	getClaudeStatusFn   = getClaudeStatusForSession
 	hasActiveChildrenFn = hasActiveChildrenForSession
-	contentChangedFn    = contentChanged
+	contentChangedFn    func(string, uint64) bool = contentChanged
 )
 
 // parseClaudeStatus converts a @claude-status string to a session.Status.
@@ -402,12 +408,13 @@ func isPersistentChild(pid string) bool {
 // detectStatusWithHooksForSession determines status using a hash-based change detection
 // approach: if pane content changed since last check → Working. If stable, use pattern
 // matching and process tree to distinguish Waiting vs Idle.
+// contentHash is the pre-computed FNV-1a hash of the content (from contentHashUnchanged).
 // This function assumes the pane is already known to contain Claude Code.
-func detectStatusWithHooksForSession(content, sessionName, windowIndex, paneIndex string) session.Status {
+func detectStatusWithHooksForSession(content string, contentHash uint64, sessionName, windowIndex, paneIndex string) session.Status {
 	key := paneKey(sessionName, windowIndex, paneIndex)
 
 	// Primary signal: content hash comparison.
-	if contentChangedFn(key, content) {
+	if contentChangedFn(key, contentHash) {
 		debugLogf("[%s] hash=changed -> final=working", key)
 		return session.StatusWorking
 	}
