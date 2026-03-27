@@ -565,12 +565,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		m.filtered = applyFilter(m.sessions, m.filterInput.Value())
-		// Clamp cursor.
-		if len(m.filtered) == 0 {
-			m.list.cursor = 0
-		} else if m.list.cursor >= len(m.filtered) {
-			m.list.cursor = len(m.filtered) - 1
-		}
+		m.list.cursor = clampCursor(m.list.cursor, len(m.filtered))
 
 		if m.mode == ModeDashboard || m.mode == ModeDashboardPrompt {
 			maxVisible := m.dashMaxVisible()
@@ -667,11 +662,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ghqDirsMsg:
 		m.repoDirs = []string(msg)
 		m.filteredDirs = filterDirs(m.repoDirs, m.newSess.input.Value())
-		if len(m.filteredDirs) == 0 {
-			m.newSess.cursor = 0
-		} else if m.newSess.cursor >= len(m.filteredDirs) {
-			m.newSess.cursor = len(m.filteredDirs) - 1
-		}
+		m.newSess.cursor = clampCursor(m.newSess.cursor, len(m.filteredDirs))
 		return m, nil
 
 	case broadcastGhqDirsMsg:
